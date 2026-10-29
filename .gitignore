@@ -1,0 +1,45 @@
+
+# Frontend dependencies and build files
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+
+# Python virtual environments
+venv/
+venv312/
+faiss-test/
+frontend/venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyc
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor files
+.vscode/
+.idea/
+.DS_Store
+
+# Temporary and backup files
+*.backup
+*.bak
+*_backup.py
+*.py.backup
+
+# Model files
+*.pt
+*.pth
+*.bin
+*.safetensors

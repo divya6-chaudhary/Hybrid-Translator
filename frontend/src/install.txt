@@ -1,0 +1,2 @@
+cd C:\Users\student\Projects\Hybrid-Translator\tm_llm_hybrid\frontend
+npm install react-router-dom

@@ -1,0 +1,201 @@
+/* Grammar validation report and focused UI refinements */
+.grammar-report { margin: 1.1rem 0; overflow: hidden; border: 1px solid var(--border-color, #dbe2ea); border-radius: 16px; background: var(--surface, #fff); box-shadow: 0 8px 24px rgba(15,23,42,.045); }
+.grammar-report-header { display:flex; align-items:center; gap:.85rem; flex-wrap:wrap; padding:1rem 1.1rem; border-bottom:1px solid var(--border-color,#e2e8f0); background:linear-gradient(135deg,rgba(59,130,246,.07),rgba(16,185,129,.035)); }
+.grammar-report-icon { display:grid; place-items:center; width:2.55rem; height:2.55rem; border-radius:12px; background:#e0f2fe; color:#0369a1; font-weight:800; font-size:1.15rem; flex:0 0 auto; }
+.grammar-report-heading { flex:1 1 220px; min-width:0; }
+.grammar-eyebrow,.grammar-detail-label { display:block; margin-bottom:.3rem; color:var(--muted,#64748b); font-size:.72rem; font-weight:750; letter-spacing:.075em; text-transform:uppercase; }
+.grammar-report-heading h4 { margin:0; font-size:1rem; font-weight:750; }
+.grammar-report-heading p { margin:.25rem 0 0; color:var(--muted,#64748b); font-size:.84rem; }
+.grammar-status { display:inline-flex; align-items:center; justify-content:center; padding:.38rem .65rem; border-radius:999px; font-size:.78rem; font-weight:750; text-transform:capitalize; }
+.grammar-status-success { background:#dcfce7; color:#166534; } .grammar-status-warning { background:#fef3c7; color:#92400e; } .grammar-status-neutral { background:#e2e8f0; color:#334155; }
+.grammar-report-body { display:grid; gap:.9rem; padding:1rem 1.1rem 1.1rem; } .grammar-detail p { margin:0; line-height:1.55; overflow-wrap:anywhere; }
+.grammar-issues ul { margin:.35rem 0 0; padding-left:1.2rem; } .grammar-issues li { margin:.25rem 0; line-height:1.45; }
+.grammar-correction-state { display:flex; align-items:center; justify-content:space-between; gap:.8rem; flex-wrap:wrap; padding:.75rem .85rem; border:1px solid var(--border-color,#e2e8f0); border-radius:10px; background:var(--subtle-surface,#f8fafc); }
+.grammar-correction-state .grammar-detail-label { margin:0; } .grammar-correction-state strong { font-size:.88rem; }
+.grammar-comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; } .grammar-text-card { min-width:0; padding:.9rem; border:1px solid var(--border-color,#e2e8f0); border-radius:12px; background:var(--subtle-surface,#f8fafc); }
+.grammar-text-card p { margin:0; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; } .grammar-final-text { border-color:#86efac; background:rgba(240,253,244,.75); } .grammar-review-note { margin:0; color:#92400e; font-size:.86rem; font-weight:650; }
+.documents-page .card,.translation-config { transition:box-shadow 160ms ease,border-color 160ms ease; } .documents-page .card:hover,.translation-config:hover { border-color:var(--border-hover,#cbd5e1); } .documents-page .form-grid,.translation-config .form-grid { gap:1rem; } .documents-page .inline-controls,.translation-config .inline-controls { align-items:center; gap:1rem; }
+@media(max-width:680px) { .grammar-comparison { grid-template-columns:1fr; } .grammar-report-header { align-items:flex-start; } .grammar-status { margin-left:3.35rem; } }
+
+
+/* Compact, consistent option cards for Force LLM and grammar validation */
+.translation-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+.translation-option {
+  min-width: 0;
+  padding: 15px 16px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 12px;
+  background: var(--subtle-surface, #f8fafc);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.translation-option:hover,
+.translation-option:focus-within {
+  border-color: #93c5fd;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.06);
+}
+.translation-option__header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  color: var(--text-color, #172554);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.translation-option__header input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.translation-option__badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.translation-option__description {
+  margin: 9px 0 0 24px;
+  color: var(--muted, #64748b);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.final-translation-field { margin-bottom: .25rem; }
+@media (max-width: 680px) {
+  .translation-options { grid-template-columns: 1fr; }
+}
+
+
+/* Document page compatibility: use the same shared option classes while
+   overriding global form/label styles that otherwise break checkbox alignment. */
+.documents-page .translation-options {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 14px;
+  margin-top: 18px;
+  width: 100%;
+}
+.documents-page .translation-option {
+  display: block !important;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 15px 16px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 12px;
+  background: var(--subtle-surface, #f8fafc);
+}
+.documents-page .translation-option__header {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  flex-wrap: wrap;
+  gap: 9px;
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.documents-page .translation-option__header input[type="checkbox"] {
+  display: inline-block !important;
+  position: static !important;
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px;
+  margin: 0 !important;
+  padding: 0;
+  flex: 0 0 15px;
+  accent-color: #2563eb;
+}
+.documents-page .translation-option__header > span:first-of-type {
+  display: inline !important;
+  flex: 0 1 auto;
+  width: auto;
+  margin: 0;
+}
+.documents-page .translation-option__badge {
+  display: inline-flex !important;
+  align-items: center;
+  width: auto;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 700;
+}
+.documents-page .translation-option__description {
+  display: block !important;
+  margin: 8px 0 0 24px !important;
+  color: var(--muted, #64748b);
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 680px) {
+  .documents-page .translation-options { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Selected text panel on the Document page */
+.documents-page .selected-text-action {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #c7d2fe;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8faff 0%, #ffffff 100%);
+}
+.documents-page .selected-text-content {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #e0e7ff;
+  border-radius: 9px;
+  background: #eef2ff;
+}
+.documents-page .selected-text-label {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 8px;
+  padding: 5px 9px;
+  border-left: 3px solid #6366f1;
+  border-radius: 4px;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .075em;
+  line-height: 1.4;
+}
+.documents-page .selected-text-content p {
+  margin: 0;
+  color: #172554;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.documents-page .selected-text-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 680px) {
+  .documents-page .selected-text-action { padding: 10px; }
+  .documents-page .selected-text-buttons > button { max-width: 100%; }
+}
