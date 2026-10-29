@@ -43,3 +43,7 @@ yarn-error.log*
 *.pth
 *.bin
 *.safetensors
+# Large translation memory data files
+data/tm_index.faiss
+data/translation_memory.db
+data/translation_memory_backup.db
