@@ -646,6 +646,10 @@ def language_name(
 # =============================================================
 
 _PATTERNS = {
+    "TIME":
+        re.compile(
+            r"\b\d{1,2}:\d{2}(?::\d{2})?\b"
+        ),
 
     "NUMBER":
         re.compile(
@@ -760,6 +764,7 @@ def _regex_entities(
     claimed_spans = []
 
     ordered_types = [
+        "TIME",
         "DATE",
         "CURRENCY",
         "EMAIL",

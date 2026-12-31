@@ -59,6 +59,18 @@ function Terminology() {
   const [formOpen, setFormOpen] = useState(true);
   const [form, setForm] = useState(EMPTY_FORM);
 
+  const sameLanguage =
+    form.source_language.trim().toLowerCase() ===
+    form.target_language.trim().toLowerCase();
+
+  // Keep the current value selectable even if it is not in DOMAINS
+  // (for example a domain that came from imported data).
+  const domainOptions = DOMAINS.some(
+    (d) => d.toLowerCase() === (form.domain || "").toLowerCase()
+  )
+    ? DOMAINS
+    : [...DOMAINS, form.domain];
+
   const setField = (name, value) =>
     setForm((current) => ({ ...current, [name]: value }));
 
@@ -93,6 +105,13 @@ function Terminology() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
+  // The language-pair filter must never show the same language on both sides.
+  useEffect(() => {
+    if (sourceLanguage === targetLanguage) {
+      setTargetLanguage(sourceLanguage === "English" ? "Hindi" : "English");
+    }
+  }, [sourceLanguage, targetLanguage]);
+
   function resetForm() {
     setForm({
       ...EMPTY_FORM,
@@ -113,6 +132,11 @@ function Terminology() {
       return;
     }
 
+    if (sameLanguage) {
+      setError("Source language and target language cannot be the same.");
+      return;
+    }
+
     try {
       setSaving(true);
       const payload = {
@@ -124,16 +148,29 @@ function Terminology() {
         domain: form.domain.trim() || "general",
       };
 
+      let message;
+
       if (editingId) {
         await updateTerminology(editingId, payload);
-        setSuccess("Terminology entry updated successfully.");
+
+        const hiddenByFilter =
+          payload.source_language !== sourceLanguage ||
+          payload.target_language !== targetLanguage ||
+          (domainFilter !== "all" &&
+            payload.domain.toLowerCase() !== domainFilter.toLowerCase()) ||
+          (statusFilter !== "all" && payload.status !== statusFilter);
+
+        message = hiddenByFilter
+          ? `Updated. It is saved under ${payload.source_language} → ${payload.target_language}, ${payload.domain}, but your current filters hide it.`
+          : "Terminology entry updated successfully.";
       } else {
         await addTerminology(payload);
-        setSuccess("Terminology entry added successfully.");
+        message = "Terminology entry added successfully.";
       }
 
       resetForm();
       await loadTerms();
+      setSuccess(message);
     } catch (err) {
       setError(err.message || "Could not save terminology.");
     } finally {
@@ -146,6 +183,12 @@ function Terminology() {
     setForm({
       ...EMPTY_FORM,
       ...term,
+      domain:
+        DOMAINS.find(
+          (d) => d.toLowerCase() === (term.domain || "").toLowerCase()
+        ) ||
+        term.domain ||
+        "general",
       definition: term.definition || "",
       alternative_translation: term.alternative_translation || "",
       forbidden_translation: term.forbidden_translation || "",
@@ -266,14 +309,18 @@ function Terminology() {
                   <option>English</option><option>Hindi</option>
                 </select>
               </Field>
-              <Field label="Target language">
+              <Field
+                label="Target language"
+                className={sameLanguage ? "tm-field-invalid" : ""}
+                hint={sameLanguage ? "⚠ Source and target language cannot be the same." : undefined}
+              >
                 <select value={form.target_language} onChange={(e) => setField("target_language", e.target.value)}>
                   <option>Hindi</option><option>English</option>
                 </select>
               </Field>
               <Field label="Domain">
                 <select value={form.domain} onChange={(e) => setField("domain", e.target.value)}>
-                  {DOMAINS.map((domain) => <option key={domain} value={domain}>{domain}</option>)}
+                  {domainOptions.map((domain) => <option key={domain} value={domain}>{domain}</option>)}
                 </select>
               </Field>
               <Field label="Approval status">
@@ -313,7 +360,7 @@ function Terminology() {
               <div className="tm-form-actions">
                 {editingId && <button type="button" className="tm-secondary-btn" onClick={resetForm}>Cancel</button>}
                 <button type="button" className="tm-secondary-btn" onClick={() => { resetForm(); setSuccess(""); setError(""); }}>Clear form</button>
-                <button className="tm-primary-btn" type="submit" disabled={saving}>
+                <button className="tm-primary-btn" type="submit" disabled={saving || sameLanguage}>
                   {saving ? <><span className="tm-spinner" /> Saving…</> : editingId ? "Save changes" : <><span>＋</span> Add terminology</>}
                 </button>
               </div>

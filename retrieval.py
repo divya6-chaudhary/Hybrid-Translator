@@ -1,7 +1,7 @@
 from dataclasses import dataclass, asdict
 from typing import List, Dict, Optional
 import math
-
+from embeddings import embed, EMBED_DIM
 import numpy as np
 from rapidfuzz.fuzz import ratio
 
@@ -46,7 +46,7 @@ REQUIRED_WEIGHT_KEYS = {"exact", "fuzzy", "semantic", "domain", "quality"}
 # the nearest 200 indexed vectors receives semantic_score=0.0 in this pass.
 # Increase this value if testing shows relevant filtered records are being
 # missed. Changing this value does not change the final-score threshold.
-SEMANTIC_SEARCH_BREADTH = 200
+SEMANTIC_SEARCH_BREADTH = 2000
 
 # Section 15: trusted vs untrusted TM entries.
 TM_TRUSTED_QUALITY = 0.80   # at or above: trusted
@@ -88,12 +88,6 @@ class HybridRetriever:
 
         # Lazy import: sentence-transformers (and torch) are only imported
         # when a retriever is constructed.
-        from sentence_transformers import SentenceTransformer
-
-        self.model = SentenceTransformer(
-            model_name,
-            device="cpu",
-        )
         self.vector_store = vector_store
 
     @staticmethod
@@ -124,12 +118,7 @@ class HybridRetriever:
         if not texts:
             return np.empty((0, 0), dtype=np.float32)
 
-        return self.model.encode(
-            texts,
-            normalize_embeddings=True,
-            batch_size=64,
-            show_progress_bar=show_progress,
-        )
+        return embed(texts)
 
     @staticmethod
     def classify_match(
@@ -160,7 +149,7 @@ class HybridRetriever:
         if fuzzy >= 0.50:
             return "Low Fuzzy"
 
-        if semantic >= 0.45:
+        if semantic >= 0.65:
             return "Semantic Only"
 
         return "No Reliable Match"
@@ -171,7 +160,7 @@ class HybridRetriever:
         records: List[dict],
         domain: str,
         top_k: int = 5,
-        min_score: float = 0.45,
+        min_score: float = 0.55,
     ) -> List[Match]:
         """
         Retrieve and rank TM candidates.

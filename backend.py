@@ -1,5 +1,6 @@
 import threading
 import traceback
+import sqlite3
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Optional, List, Dict, Any
@@ -7,7 +8,7 @@ from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-
+from document_export import router as export_router
 from config import SETTINGS
 from database import TMDatabase
 from quality import (
@@ -27,7 +28,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
-
+app.include_router(export_router)
 # ============================================================
 # CORS
 # ============================================================
@@ -786,6 +787,11 @@ def update_tm(tm_id: int, req: TMRequest):
             status=req.status,
         )
 
+        try:
+            engine()._index_translation(tm_id, req.source_text)
+        except Exception as exc:
+            print(f"[TM index] re-index failed: {exc}")
+
         if not updated:
             raise HTTPException(
                 status_code=404,
@@ -864,6 +870,12 @@ def delete_tm(tm_id: int):
 
         connection.commit()
 
+        try:
+            engine().vector_store.remove([tm_id])
+            engine().vector_store.save()
+        except Exception as exc:
+            print(f"[TM index] remove failed: {exc}")
+
         return {
             "success": True,
             "deleted": tm_id,
@@ -884,6 +896,7 @@ def get_terminology(
     source_language: str = "",
     target_language: str = "",
     domain: str = "",
+    status: str = "",
 ):
 
     connection = db().connect()
@@ -922,38 +935,32 @@ def get_terminology(
         # Domain filter
         # ----------------------------------------------------
 
-        if domain and domain != "all":
+        if domain and domain.lower() != "all":
+            clauses.append("LOWER(TRIM(domain)) = LOWER(TRIM(?))")
+            params.append(domain)
 
-            clauses.append(
-                "domain = ?"
-            )
-
-            params.append(
-                domain
-            )
+        if status and status.lower() != "all":
+            clauses.append("LOWER(TRIM(status)) = LOWER(TRIM(?))")
+            params.append(status)
 
         # ----------------------------------------------------
         # Search
         # ----------------------------------------------------
 
         if q:
-
             clauses.append(
                 """
                 (
                     LOWER(source_term) LIKE ?
                     OR LOWER(target_term) LIKE ?
+                    OR LOWER(COALESCE(definition, '')) LIKE ?
+                    OR LOWER(COALESCE(example_sentence, '')) LIKE ?
+                    OR LOWER(COALESCE(alternative_translation, '')) LIKE ?
                 )
                 """
             )
-
-            params.extend(
-                [
-                    f"%{q.lower()}%",
-                    f"%{q.lower()}%",
-                ]
-            )
-
+            params.extend([f"%{q.lower()}%"] * 5)
+            
         # ----------------------------------------------------
         # SQL
         # ----------------------------------------------------
@@ -1097,43 +1104,61 @@ def add_term(req: TermRequest):
 # ============================================================
 
 @app.put("/api/terminology/{term_id}")
-def update_term(
-    term_id: int,
-    req: TermRequest,
-):
+def update_term(term_id: int, req: TermRequest):
+
+    source_term = " ".join((req.source_term or "").strip().split())
+    target_term = (req.target_term or "").strip()
+    source_language = (req.source_language or "").strip()
+    target_language = (req.target_language or "").strip()
+    domain = (req.domain or "general").strip() or "general"
+
+    if not source_term or not target_term:
+        raise HTTPException(status_code=400,
+            detail="Source term and target term are required.")
+
+    if source_language.casefold() == target_language.casefold():
+        raise HTTPException(status_code=400,
+            detail="Source and target language must be different.")
+
+    if req.mode not in {"strict", "preferred", "advisory"}:
+        raise HTTPException(status_code=400,
+            detail="mode must be one of: strict, preferred, advisory")
+
+    if req.status is not None and req.status not in {
+        "draft", "pending", "approved", "rejected", "deprecated"
+    }:
+        raise HTTPException(status_code=400, detail="Invalid status.")
 
     connection = db().connect()
 
     try:
+        if not connection.execute(
+            "SELECT 1 FROM terminology WHERE id = ?", (term_id,)
+        ).fetchone():
+            raise HTTPException(status_code=404, detail="Term not found")
 
-        existing = connection.execute(
+        duplicate = connection.execute(
             """
-            SELECT id
-            FROM terminology
-            WHERE id = ?
+            SELECT id FROM terminology
+            WHERE LOWER(TRIM(source_term)) = LOWER(?)
+              AND LOWER(TRIM(source_language)) = LOWER(?)
+              AND LOWER(TRIM(target_language)) = LOWER(?)
+              AND LOWER(TRIM(domain)) = LOWER(?)
+              AND id != ?
             """,
-            (term_id,),
+            (source_term, source_language, target_language, domain, term_id),
         ).fetchone()
 
-        if not existing:
+        if duplicate:
+            raise HTTPException(status_code=409,
+                detail="Another term with the same source term, language pair "
+                       "and domain already exists.")
 
-            raise HTTPException(
-                status_code=404,
-                detail="Term not found",
-            )
-
-        # Optional record fields use COALESCE so values the client did
-        # not send are left unchanged.
         connection.execute(
             """
             UPDATE terminology
-            SET
-                source_term = ?,
-                target_term = ?,
-                source_language = ?,
-                target_language = ?,
-                domain = ?,
-                mode = ?,
+            SET source_term = ?, target_term = ?, source_language = ?,
+                target_language = ?, domain = ?, mode = ?,
                 definition = COALESCE(?, definition),
                 alternative_translation = COALESCE(?, alternative_translation),
                 forbidden_translation = COALESCE(?, forbidden_translation),
@@ -1143,43 +1168,22 @@ def update_term(
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (
-                req.source_term,
-                req.target_term,
-                req.source_language,
-                req.target_language,
-                req.domain,
-                req.mode,
-                req.definition,
-                req.alternative_translation,
-                req.forbidden_translation,
-                req.grammatical_info,
-                req.example_sentence,
-                req.status,
-                term_id,
-            ),
+            (source_term, target_term, source_language, target_language,
+             domain, req.mode, req.definition, req.alternative_translation,
+             req.forbidden_translation, req.grammatical_info,
+             req.example_sentence, req.status, term_id),
         )
-
         connection.commit()
 
-        return {
-            "success": True,
-            "id": term_id,
-            "message": "Terminology updated",
-        }
+        return {"success": True, "id": term_id, "message": "Terminology updated"}
 
     except HTTPException:
         raise
-
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        )
-
+        raise HTTPException(status_code=400, detail=str(exc))
     finally:
-
         connection.close()
 
 

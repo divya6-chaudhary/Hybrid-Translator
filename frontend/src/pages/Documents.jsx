@@ -77,6 +77,7 @@ const domains = [
   "Government & Policy",
   "Medical",
   "Tourism",
+  "Technical",
 ];
 
 const metricLabels = {
@@ -266,9 +267,9 @@ export default function Documents() {
   const [domain, setDomain] =
     useState("general");
 
-  const [targetAudience, setTargetAudience] = useState("Students");
+  const [targetAudience, setTargetAudience] = useState("");
 
-  const [preferredStyle, setPreferredStyle] = useState("Simple");
+  const [preferredStyle, setPreferredStyle] = useState("");
 
   const [topK, setTopK] =
     useState(5);
@@ -669,6 +670,8 @@ export default function Documents() {
             sourceLanguage,
             targetLanguage,
             domain,
+            targetAudience,
+            preferredStyle,
             topK,
             forceLLM,
             grammarValidation,
@@ -1027,6 +1030,8 @@ export default function Documents() {
                 sourceLanguage,
                 targetLanguage,
                 domain,
+                targetAudience,
+                preferredStyle,
                 topK,
                 forceLLM,
                 grammarValidation,
@@ -1152,6 +1157,8 @@ export default function Documents() {
             sourceLanguage,
             targetLanguage,
             domain,
+            targetAudience,
+            preferredStyle,
             topK,
             forceLLM,
             grammarValidation,
@@ -1624,36 +1631,38 @@ export default function Documents() {
 
 
           
-<label className="field">
-  <span>Target Audience (Optional)</span>
-  <select
-    value={targetAudience}
-    onChange={(e) => setTargetAudience(e.target.value)}
-  >
-    <option value="">Default</option>
-    <option value="General public">General public</option>
-    <option value="Students">Students</option>
-    <option value="Children">Children</option>
-    <option value="Professionals">Professionals</option>
-    <option value="Government officials">Government officials</option>
-    <option value="Technical experts">Technical experts</option>
-  </select>
-</label>
+          <label className="field">
+            <span>Target Audience (Optional)</span>
+            <select
+              value={targetAudience}
+              className={targetAudience === "" ? "is-placeholder" : ""}
+              onChange={(e) => setTargetAudience(e.target.value)}
+            >
+              <option value="">Enter target audience</option>
+              <option value="General public">General public</option>
+              <option value="Students">Students</option>
+              <option value="Children">Children</option>
+              <option value="Professionals">Professionals</option>
+              <option value="Government officials">Government officials</option>
+              <option value="Technical experts">Technical experts</option>
+            </select>
+          </label>
 
-<label className="field">
-  <span>Preferred Style (Optional)</span>
-  <select
-    value={preferredStyle}
-    onChange={(e) => setPreferredStyle(e.target.value)}
-  >
-    <option value="">Default</option>
-    <option value="Formal">Formal</option>
-    <option value="Informal">Informal</option>
-    <option value="Simple">Simple</option>
-    <option value="Technical">Technical</option>
-    <option value="Conversational">Conversational</option>
-  </select>
-</label>
+          <label className="field">
+            <span>Preferred Style (Optional)</span>
+            <select
+              value={preferredStyle}
+              className={preferredStyle === "" ? "is-placeholder" : ""}
+              onChange={(e) => setPreferredStyle(e.target.value)}
+            >
+              <option value="">Enter preferred style</option>
+              <option value="Formal">Formal</option>
+              <option value="Informal">Informal</option>
+              <option value="Simple">Simple</option>
+              <option value="Technical">Technical</option>
+              <option value="Conversational">Conversational</option>
+            </select>
+          </label>
 
 
           <label className="field">

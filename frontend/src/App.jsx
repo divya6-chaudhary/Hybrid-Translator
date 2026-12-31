@@ -11,7 +11,6 @@ import Translator from "./pages/Translator";
 import Documents from "./pages/Documents";
 import TranslationMemory from "./pages/TranslationMemory";
 import Terminology from "./pages/Terminology";
-import Review from "./pages/Review";
 import Settings from "./pages/Settings";
 
 
@@ -41,11 +40,6 @@ const navItems = [
     to: "/terminology",
     label: "Terminology",
     icon: "Aa",
-  },
-  {
-    to: "/review",
-    label: "Review",
-    icon: "✓",
   },
   {
     to: "/settings",
@@ -210,11 +204,6 @@ export default function App() {
         <Route
           path="/terminology"
           element={<Terminology />}
-        />
-
-        <Route
-          path="/review"
-          element={<Review />}
         />
 
         <Route

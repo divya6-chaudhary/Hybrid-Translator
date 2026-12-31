@@ -41,8 +41,23 @@ CREATE TABLE IF NOT EXISTS terminology (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(source_term, source_language, target_language, domain)
 );
-"""
 
+CREATE INDEX IF NOT EXISTS idx_tu_src_lower ON translation_units(LOWER(TRIM(source_text)));
+
+CREATE TRIGGER IF NOT EXISTS terminology_distinct_lang_insert
+BEFORE INSERT ON terminology
+WHEN LOWER(TRIM(NEW.source_language)) = LOWER(TRIM(NEW.target_language))
+BEGIN
+    SELECT RAISE(ABORT, 'Source and target language must be different.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS terminology_distinct_lang_update
+BEFORE UPDATE ON terminology
+WHEN LOWER(TRIM(NEW.source_language)) = LOWER(TRIM(NEW.target_language))
+BEGIN
+    SELECT RAISE(ABORT, 'Source and target language must be different.');
+END;
+"""
 
 TERMINOLOGY_MODES = (
     "strict",
@@ -650,6 +665,8 @@ class TMDatabase:
         source_language = (source_language or "English").strip()
         target_language = (target_language or "Hindi").strip()
         domain = (domain or "general").strip() or "general"
+        if source_language.casefold() == target_language.casefold():
+            raise ValueError("Source and target language must be different.")
 
         with self.connect() as con:
             existing = con.execute(
@@ -914,12 +931,12 @@ class TMDatabase:
                 """
                 SELECT *
                 FROM terminology
-                WHERE source_language = ?
-                AND target_language = ?
-                AND status = 'approved'
+                WHERE LOWER(TRIM(source_language)) = LOWER(?)
+                AND LOWER(TRIM(target_language)) = LOWER(?)
+                AND LOWER(TRIM(status)) = 'approved'
                 AND (
-                    domain = ?
-                    OR domain = 'general'
+                    LOWER(TRIM(domain)) = LOWER(?)
+                    OR LOWER(TRIM(domain)) = 'general'
                 )
                 """,
                 (
@@ -950,3 +967,64 @@ class TMDatabase:
             result.append(item)
 
         return result
+
+    def lookup_entity_translation(
+        self,
+        text: str,
+        source_language: str,
+        target_language: str,
+        domain: str = "general",
+    ):
+        """Look an entity up in the terminology table, then in the TM.
+        Returns (translation, origin) or None."""
+        text = " ".join((text or "").strip().split())
+        if not text:
+            return None
+
+        src = (source_language or "").strip()
+        tgt = (target_language or "").strip()
+        dom = (domain or "general").strip()
+
+        with self.connect() as con:
+            row = con.execute(
+                """
+                SELECT target_term FROM terminology
+                WHERE LOWER(TRIM(source_term)) = LOWER(?)
+                  AND LOWER(TRIM(source_language)) = LOWER(?)
+                  AND LOWER(TRIM(target_language)) = LOWER(?)
+                  AND LOWER(TRIM(status)) = 'approved'
+                  AND (LOWER(TRIM(domain)) = LOWER(?)
+                       OR LOWER(TRIM(domain)) = 'general')
+                ORDER BY (LOWER(TRIM(domain)) = LOWER(?)) DESC,
+                         (mode = 'strict') DESC, id DESC
+                LIMIT 1
+                """,
+                (text, src, tgt, dom, dom),
+            ).fetchone()
+
+            if row and (row["target_term"] or "").strip():
+                return row["target_term"].strip(), "terminology"
+
+            row = con.execute(
+                """
+                SELECT target_text FROM translation_units
+                WHERE LOWER(TRIM(source_text)) = LOWER(?)
+                  AND LOWER(TRIM(source_language)) = LOWER(?)
+                  AND LOWER(TRIM(target_language)) = LOWER(?)
+                  AND LOWER(TRIM(status)) = 'approved'
+                ORDER BY (LOWER(TRIM(domain)) = LOWER(?)) DESC,
+                         quality_score DESC, usage_count DESC
+                LIMIT 1
+                """,
+                (text, src, tgt, dom),
+            ).fetchone()
+
+            if row and (row["target_text"] or "").strip():
+                value = row["target_text"].strip()
+                # TM entries are often sentences ending in "." or "।";
+                # drop that only when the entity itself has no such ending.
+                if not text.endswith((".", "।")):
+                    value = value.rstrip(" .।")
+                return value, "tm"
+
+        return None

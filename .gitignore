@@ -47,3 +47,7 @@ yarn-error.log*
 data/tm_index.faiss
 data/translation_memory.db
 data/translation_memory_backup.db
+*.pyc
+data/*.db
+data/*.faiss
+data/*.npz

@@ -186,3 +186,5 @@
   .tm-toolbar { grid-template-columns: 1fr; padding: 14px 16px; }
   .tm-database-footer { padding-inline: 16px; flex-direction: column; }
 }
+.tm-field-invalid select { border-color: #d92d20; }
+.tm-field-invalid small { color: #d92d20; font-weight: 600; }

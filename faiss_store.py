@@ -1,17 +1,12 @@
 """
 Translation Memory vector store (spec section 6.3).
 
-Keeps semantic embeddings in a dedicated FAISS index file, separate from
-the SQLite metadata database. SQLite stays the source of truth for
-everything structured (source/target text, domain, quality, status);
-FAISS is purely a fast nearest-neighbour index keyed by the same integer
-`id` used in the translation_units table. This matches the synopsis's
-"hybrid storage architecture" (relational DB for metadata, vector DB for
-semantic retrieval) at a scale appropriate for a single-machine project.
+NumPy-backed semantic index, keyed by the integer `id` in the
+translation_units table. SQLite stays the source of truth for metadata.
 
-Cosine similarity is used throughout: embeddings are L2-normalized before
-being added or searched, and the index itself is an inner-product index
-(IndexFlatIP), so inner product on normalized vectors == cosine similarity.
+Cosine similarity: embeddings are L2-normalized on add and search, so the
+dot product equals cosine similarity (same math as FAISS IndexFlatIP).
+Pure NumPy, so no native vector-DB binary is needed.
 """
 
 import os
@@ -19,15 +14,12 @@ from pathlib import Path
 from typing import List, Sequence, Tuple
 
 import numpy as np
-import faiss
 
 
 class TMVectorStore:
-    """FAISS-backed semantic index for translation units.
-
-    Usage:
-        store = TMVectorStore("data/tm_index.faiss", dim=384)
-        store.add([12, 13], embeddings)   # embeddings: (2, 384) array
+    """Usage:
+        store = TMVectorStore("data/tm_index.npz", dim=1024)
+        store.add([12, 13], embeddings)   # embeddings: (2, 1024) array
         ids, scores = store.search(query_vec, top_k=5)
         store.save()
     """
@@ -36,27 +28,32 @@ class TMVectorStore:
         self.index_path = index_path
         self.dim = dim
         Path(index_path).parent.mkdir(parents=True, exist_ok=True)
-        self._index = self._load_or_create()
+        self._ids = np.empty(0, dtype=np.int64)
+        self._vecs = np.empty((0, dim), dtype=np.float32)
+        self._load()
 
     # ---------- persistence ----------
 
-    def _load_or_create(self):
-        if os.path.exists(self.index_path):
-            index = faiss.read_index(self.index_path)
-            if index.d != self.dim:
-                raise ValueError(
-                    f"Existing index at {self.index_path} has dim={index.d}, "
-                    f"but this store was opened with dim={self.dim}. "
-                    "You changed embedding models — rebuild the index (see rebuild())."
-                )
-            return index
-        # IndexIDMap lets us address vectors by our own TM ids (not just
-        # sequential 0..N-1), so we can add/remove without disturbing others.
-        base = faiss.IndexFlatIP(self.dim)
-        return faiss.IndexIDMap(base)
+    def _load(self) -> None:
+        if not os.path.exists(self.index_path):
+            return
+        with np.load(self.index_path) as data:
+            ids, vecs = data["ids"], data["vecs"]
+        if vecs.ndim != 2 or vecs.shape[1] != self.dim:
+            raise ValueError(
+                f"Existing index at {self.index_path} has dim={vecs.shape[-1]}, "
+                f"but this store was opened with dim={self.dim}. "
+                "You changed embedding models — rebuild the index (see rebuild())."
+            )
+        self._ids = ids.astype(np.int64)
+        self._vecs = vecs.astype(np.float32)
 
     def save(self) -> None:
-        faiss.write_index(self._index, self.index_path)
+        # Write to a temp file, then swap, so a crash can't corrupt the index.
+        tmp = self.index_path + ".tmp"
+        with open(tmp, "wb") as f:
+            np.savez(f, ids=self._ids, vecs=self._vecs)
+        os.replace(tmp, self.index_path)
 
     # ---------- helpers ----------
 
@@ -66,58 +63,62 @@ class TMVectorStore:
         if vectors.ndim == 1:
             vectors = vectors.reshape(1, -1)
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-        norms[norms == 0] = 1.0  # avoid divide-by-zero on a zero vector
+        norms[norms == 0] = 1.0
         return vectors / norms
 
     # ---------- mutation ----------
 
     def add(self, ids: Sequence[int], vectors: np.ndarray) -> None:
-        """Add or replace vectors for the given TM ids. Existing ids are
-        removed first so re-adding (e.g. after an edit) doesn't duplicate."""
+        """Add or replace vectors for the given TM ids."""
         ids_arr = np.asarray(ids, dtype=np.int64)
         if len(ids_arr) == 0:
             return
-        self.remove(ids_arr)
         vecs = self._normalize(vectors)
-        self._index.add_with_ids(vecs, ids_arr)
+        if vecs.shape[0] != len(ids_arr) or vecs.shape[1] != self.dim:
+            raise ValueError(
+                f"Expected ({len(ids_arr)}, {self.dim}) vectors, got {vecs.shape}"
+            )
+        self.remove(ids_arr)
+        self._ids = np.concatenate([self._ids, ids_arr])
+        self._vecs = np.vstack([self._vecs, vecs])
 
     def remove(self, ids: Sequence[int]) -> None:
         ids_arr = np.asarray(ids, dtype=np.int64)
-        if len(ids_arr) == 0:
+        if len(ids_arr) == 0 or len(self._ids) == 0:
             return
-        selector = faiss.IDSelectorArray(ids_arr)
-        self._index.remove_ids(selector)
+        keep = ~np.isin(self._ids, ids_arr)
+        self._ids = self._ids[keep]
+        self._vecs = self._vecs[keep]
 
     def rebuild(self, ids: Sequence[int], vectors: np.ndarray) -> None:
-        """Full rebuild from scratch — use when migrating from the old
-        BLOB-in-SQLite storage, or after bulk edits that would be slow to
-        remove/re-add one at a time."""
-        base = faiss.IndexFlatIP(self.dim)
-        self._index = faiss.IndexIDMap(base)
+        """Full rebuild from scratch."""
+        self._ids = np.empty(0, dtype=np.int64)
+        self._vecs = np.empty((0, self.dim), dtype=np.float32)
         self.add(ids, vectors)
 
-    
     def clear(self) -> None:
-        """Remove all vectors and save an empty FAISS index."""
-        base = faiss.IndexFlatIP(self.dim)
-        self._index = faiss.IndexIDMap(base)
+        """Remove all vectors and save an empty index."""
+        self._ids = np.empty(0, dtype=np.int64)
+        self._vecs = np.empty((0, self.dim), dtype=np.float32)
         self.save()
-
 
     # ---------- query ----------
 
     def search(self, query_vector: np.ndarray, top_k: int = 10) -> Tuple[List[int], List[float]]:
         """Returns (ids, scores) for the top_k nearest TM entries by cosine
-        similarity. ids/scores are parallel lists; a FAISS internal -1 id
-        (meaning "fewer than top_k vectors in the index") is filtered out."""
-        if self._index.ntotal == 0:
+        similarity, best first."""
+        n = len(self._ids)
+        if n == 0:
             return [], []
-        q = self._normalize(query_vector)
-        k = min(top_k, self._index.ntotal)
-        scores, ids = self._index.search(q, k)
-        scores, ids = scores[0], ids[0]
-        pairs = [(int(i), float(s)) for i, s in zip(ids, scores) if i != -1]
-        return [i for i, _ in pairs], [s for _, s in pairs]
+        q = self._normalize(query_vector)[0]
+        scores = self._vecs @ q
+        k = min(top_k, n)
+        if k < n:
+            top = np.argpartition(-scores, k - 1)[:k]
+        else:
+            top = np.arange(n)
+        top = top[np.argsort(-scores[top])]
+        return [int(self._ids[i]) for i in top], [float(scores[i]) for i in top]
 
     def __len__(self) -> int:
-        return self._index.ntotal
+        return len(self._ids)

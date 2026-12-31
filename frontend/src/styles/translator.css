@@ -1455,3 +1455,9 @@
   }
 }
 
+.field select.is-placeholder {
+  color: #6b7280;
+}
+.field select option {
+  color: #111827;
+}

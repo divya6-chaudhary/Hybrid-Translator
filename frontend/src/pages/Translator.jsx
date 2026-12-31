@@ -129,10 +129,10 @@ export default function Translator() {
     useState(false);
 
   const [targetAudience, setTargetAudience] =
-  useState("Students");
+  useState("");
 
   const [preferredStyle, setPreferredStyle] =
-  useState("Simple");
+  useState("");
   // Optional grammar assessment/correction. Disabled by default because
   // it can add extra LLM calls and increase translation time.
   const [grammarValidation, setGrammarValidation] =
@@ -735,13 +735,13 @@ export default function Translator() {
             options={domains}
           />
 
-          {/* TARGET AUDIENCE */}
+                    {/* TARGET AUDIENCE */}
           <Select
             label="Target audience (optional)"
             value={targetAudience}
             onChange={setTargetAudience}
+            placeholder="Enter target audience"
             options={[
-              "",
               "General public",
               "Students",
               "Children",
@@ -756,8 +756,8 @@ export default function Translator() {
             label="Preferred style (optional)"
             value={preferredStyle}
             onChange={setPreferredStyle}
+            placeholder="Enter preferred style"
             options={[
-              "",
               "Formal",
               "Informal",
               "Simple",
@@ -2091,8 +2091,8 @@ export default function Translator() {
                   })
                 )
               }
-              title="LLM-MQM"
-              description="LLM-based error analysis"
+              title="LLM-based Evaluation"
+              description="LLM-based evaluation"
             />
 
           </div>
@@ -2191,49 +2191,32 @@ function Select({
   value,
   onChange,
   options,
+  placeholder,
 }) {
-
   return (
-
     <label className="field">
-
-      <span>
-        {label}
-      </span>
-
+      <span>{label}</span>
 
       <select
         value={value}
-        onChange={(e) =>
-          onChange(
-            e.target.value
-          )
-        }
+        className={value === "" ? "is-placeholder" : ""}
+        onChange={(e) => onChange(e.target.value)}
       >
-
-        {options.map(
-          (option) => (
-
-            <option
-              key={option}
-              value={option}
-            >
-
-              {option}
-
-            </option>
-
-          )
+        {placeholder && (
+          <option value="">{placeholder}</option>
         )}
 
+        {options
+          .filter((option) => option !== "")
+          .map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
       </select>
-
     </label>
-
   );
-
 }
-
 
 /* ============================================================
    METRIC CHECKBOX COMPONENT
@@ -2528,7 +2511,7 @@ function prettyMetric(name) {
       "TER",
 
     llm_mqm:
-      "LLM-MQM",
+      "LLM-based Evaluation",
 
   };
 

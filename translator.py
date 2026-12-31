@@ -18,7 +18,7 @@ from grammatical_number import assess_grammatical_number
 from decision_controller import DecisionController, classify_tm_match
 from hallucination_control import HallucinationGuard
 from terminology_checks import format_term, check_terminology
-
+from embeddings import EMBED_DIM   
 
 def _clean_llm_translation(text: str) -> str:
     """Remove common wrappers and obvious trailing explanations."""
@@ -139,23 +139,18 @@ class HybridTranslator:
         # -----------------------------------------------------
         # Vector store
         # -----------------------------------------------------
-        dim = (
-            self.retriever
-            .model
-            .get_embedding_dimension()
-        )
         index_path = getattr(
             settings,
             "faiss_index_path",
-            "data/tm_index.faiss",
+            "data/tm_index.npz",
         )
+
         self.vector_store = TMVectorStore(
             index_path,
-            dim=dim,
+            dim=EMBED_DIM,
         )
-        self.retriever.vector_store = (
-            self.vector_store
-        )
+
+        self.retriever.vector_store = self.vector_store
         self._sync_vector_store_if_needed()
         # -----------------------------------------------------
         # LLM
@@ -746,6 +741,87 @@ class HybridTranslator:
             return ""
         return draft
 
+        # =========================================================
+    # PROTECTED ENTITY TRANSLATION
+    # =========================================================
+    _ENTITY_LLM_TYPES = {"PERSON", "ORG", "LOCATION", "DATE", "TIME", "CURRENCY"}
+    _ENTITY_NUMERIC_TYPES = {"DATE", "TIME", "CURRENCY"}
+
+    def _resolve_entity_translations(
+        self, placeholder_map, source_language, target_language, domain
+    ):
+        """Map every placeholder to the text that should replace it."""
+        resolved = {}
+        for token, original in placeholder_map.items():
+            match = re.match(r"__([A-Z]+)_\d+__$", token)
+            entity_type = match.group(1) if match else ""
+            resolved[token] = self._translate_entity(
+                original, entity_type, source_language, target_language, domain
+            )
+        return resolved
+
+    def _translate_entity(
+        self, text, entity_type, source_language, target_language, domain
+    ):
+        cache = self.__dict__.setdefault("_entity_cache", {})
+        key = (
+            text.casefold(), entity_type,
+            source_language.casefold(), target_language.casefold(),
+            (domain or "").casefold(),
+        )
+        if key in cache:
+            return cache[key]
+
+        result = text
+        found = self.db.lookup_entity_translation(
+            text, source_language, target_language, domain
+        )
+        if found:
+            result = found[0]
+        elif entity_type in self._ENTITY_LLM_TYPES:
+            result = self._llm_translate_entity(
+                text, entity_type, source_language, target_language
+            )
+
+        cache[key] = result
+        return result
+
+    def _llm_translate_entity(
+        self, text, entity_type, source_language, target_language
+    ):
+        hints = {
+            "PERSON": "a person's name; transliterate it",
+            "ORG": "an organization name; use its standard name or transliterate it",
+            "LOCATION": "a place name; use its standard spelling",
+            "DATE": "a date; translate month and day names, keep every digit exactly",
+            "TIME": "a time of day; translate AM/PM into words, keep every digit exactly",
+            "CURRENCY": "an amount of money; keep every digit exactly",
+        }
+        try:
+            out = self.llm.generate(
+                "You translate short fragments. Output only the translation.",
+                f"Translate this {source_language} fragment "
+                f"({hints[entity_type]}) into {target_language}:\n{text}",
+                max_new_tokens=32,
+                temperature=0.0,
+            )
+        except Exception as exc:
+            print(f"[Entity] translation failed for {text!r}: {exc}")
+            return text
+
+        out = _clean_llm_translation(out or "")
+        out = out.splitlines()[0].strip() if out else ""
+        if not out:
+            return text
+
+        # Safety checks: fall back to the original if the result looks wrong.
+        if entity_type in self._ENTITY_NUMERIC_TYPES:
+            if re.findall(r"\d+", text) != re.findall(r"\d+", out):
+                return text
+        if len(out) > len(text) * 4 + 10:
+            return text
+        return out
+    
     # =========================================================
     # CANDIDATE POST-PROCESSING AND SCORING (sections 13.3, 15)
     # =========================================================
@@ -1212,7 +1288,7 @@ Translation Memory examples:
                 match for match in retrieved_matches
                 if (
                     float(getattr(match, "exact_score", 0.0) or 0.0) == 1.0
-                    or float(getattr(match, "final_score", 0.0) or 0.0)
+                    or float(getattr(match, "content_score", 0.0) or 0.0)
                     >= TM_MIN_RELEVANCE
                 )
             ]
@@ -1374,15 +1450,30 @@ Translation Memory examples:
                 terminology_matches,
             )
         )
-        protected_source, placeholder_map = (
-            protect_entities(
+        
+        _entities_to_protect = [
+            e for e in extract_entities(
                 terminology_source,
-                extract_entities(
-                    terminology_source,
-                    ner_model=self.ner_model,
-                ),
+                ner_model=self.ner_model,
+            )
+            if e["type"] != "DATE"
+        ]
+        protected_source, placeholder_map = protect_entities(
+            terminology_source,
+            _entities_to_protect,
+        )
+        
+        # Replace placeholders with TM/terminology/LLM translations of the
+        # entities (standalone LLM mode keeps them unchanged).
+        entity_translations = (
+            dict(placeholder_map)
+            if force_llm
+            else self._resolve_entity_translations(
+                placeholder_map, source_language, target_language, domain
             )
         )
+        print("\nENTITY TRANSLATIONS:")
+        print(entity_translations)
 
         print("\nPROTECTED SOURCE:")
         print(protected_source)
@@ -1444,7 +1535,7 @@ Translation Memory examples:
                 target_language,
                 terminology_matches,
                 terminology_map,
-                placeholder_map,
+                entity_translations,
                 selected_terms,
                 tm_prompt_matches,
             )
@@ -1494,7 +1585,7 @@ Translation Memory examples:
         elif missing_placeholders:
             strategy = "tm_grounded_llm_term_repair"
         else:
-            strategy = "tm_grounded_llm"
+            strategy = "tm_grounded_llm" if tm_prompt_matches else "direct_generation"
         # After deterministic repair, only report a terminology
         # warning if an approved strict target is still absent.
         unresolved_strict_terms = []
@@ -1613,10 +1704,7 @@ Return only the corrected translation. No notes, labels, or explanations.
                         terminology_map,
                         target_language,
                     )
-                    corrected_translation = restore_entities(
-                        corrected_translation,
-                        placeholder_map,
-                    )
+                    entity_translations
                     # Do not accept a correction that removes a strict target
                     # term which was present in the original translation.
                     original_present_strict_terms = [
@@ -1633,7 +1721,7 @@ Return only the corrected translation. No notes, labels, or explanations.
                     # Protected entity values are normally strings. Support
                     # dictionary-shaped maps too, without assuming one schema.
                     protected_entity_values = []
-                    for value in placeholder_map.values():
+                    for value in entity_translations.values():
                         if isinstance(value, str):
                             entity_value = value.strip()
                             if entity_value:
